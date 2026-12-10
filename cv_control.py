@@ -29,7 +29,7 @@ import threading
 import yaml
 import paho.mqtt.client as mqtt
 
-MY_VERSION = "0.10"
+MY_VERSION = "0.11"
 
 # Config file used when none is specified on the command line
 DEFAULT_CONFIG_FILE = "config.yaml"
