@@ -7,7 +7,7 @@
 # Dependencies      : paho-mqtt (2.x), PyYAML
 # Python Version    : 3
 # Initial date      : November 24, 2026
-# Last Modified     : November 30, 2026
+# Last Modified     : December 10, 2026
 # Description       : MQTT controller for the heating/cooling zones of a heat pump system: a primary
 #                     zone thermostat, a secondary (radiator) zone that is enabled by room demand and
 #                     load, floor heating room valves with their own thermostat, and radiator fans.
@@ -598,30 +598,77 @@ def control():
           if source_active:
             need = True
 
-    # Load hysteresis with minimum on/off times based on the last change of the enabled state
-    secondary_age = get_age(secondary_zone.get("enabled_state"))
-    set_condition = (need and load >= secondary_zone.get("on_load", 0)
-                     and secondary_age > parse_duration(secondary_zone.get("on_after")))
-    reset_condition = ((not need or load < secondary_zone.get("off_load", 0))
-                       and (get_state(heatpump.get("compressor")) == "off"
-                            or secondary_age > parse_duration(secondary_zone.get("off_after"))))
-    secondary_must = hysteresis("secondary_must", set_condition, reset_condition)
+    # Nobody home: no demand (the zone is then released through the normal minimum times)
+    if away:
+      need = False
 
-    # Force: rooms with "force" where must-heat and a TRV is below its setpoint, or the extra input
+    # Startup: continue from the actual zone switch state
+    if "secondary_must" not in changes:
+      memory["secondary_must"] = is_on(secondary_zone["enable"])
+      changes["secondary_must"] = (memory["secondary_must"], now() - get_age(secondary_zone["enable"]))
+
+    # Load hysteresis with minimum on/off times, measured from the last change of the zone decision.
+    # Switching the zone can briefly interrupt the compressor: on_after limits that to once per period,
+    # unless the compressor has been unchanged (long run or long rest) for on_after as well. With the
+    # compressor off (idle, or a hybrid boiler heating) the zone may switch off sooner
+    secondary_age = now() - changes["secondary_must"][1]
+    compressor = heatpump.get("compressor")
+    on_after = parse_duration(secondary_zone.get("on_after", "63m"))
+    set_condition = (need and load >= secondary_zone.get("on_load", 0)
+                     and (secondary_age > on_after or (compressor and get_age(compressor) > on_after)))
+    reset_condition = ((not need or load < secondary_zone.get("off_load", 0))
+                       and (secondary_age > parse_duration(secondary_zone.get("off_after", "31m"))
+                            or (get_state(compressor) == "off"
+                                and secondary_age > parse_duration(secondary_zone.get("off_after_compressor_off",
+                                                                                      "10m")))))
+    secondary_must = track_change("secondary_must", hysteresis("secondary_must", set_condition, reset_condition))
+
+    # Force, with hysteresis: each threshold has a value to start forcing and one to keep forcing
     force_config = secondary_zone.get("force", {})
+    force_was_on = memory.get("secondary_force", False)
+
+    # Rooms with "force": must-heat and a TRV below its setpoint
+    if force_was_on:
+      margin = force_config.get("release_margin", 0)
+    else:
+      margin = force_config.get("margin", 0.5)
+
     room_force = False
     for room in rooms:
       if room.get("force") and room_states[room["name"]]["must_heat"]:
         for trv in room["trvs"]:
-          if (get_attribute_float(trv, "current_temperature", 99)
-              < get_attribute_float(trv, "temperature", 0) - force_config.get("margin", 0.5)):
+          if get_attribute_float(trv, "current_temperature", 99) < get_attribute_float(trv, "temperature", 0) - margin:
             room_force = True
 
-    force_input = is_on(force_config.get("input"))
-    primary_must_heat = (heating_setpoint is not None
-                         and get_float(primary_zone["temperature"], 19)
-                         <= heating_setpoint - force_config.get("primary_margin", 0.5))
-    secondary_force = (room_force or force_input) and not primary_must_heat and (secondary_must or force_input)
+    # All TRVs in the "all_below" rooms below a temperature
+    all_below_config = force_config.get("all_below")
+    all_below = False
+    if all_below_config:
+      if force_was_on:
+        limit = all_below_config.get("release", all_below_config["temperature"])
+      else:
+        limit = all_below_config["temperature"]
+
+      all_below = True
+      for room in rooms:
+        if room["name"] in all_below_config["rooms"]:
+          for trv in room["trvs"]:
+            if get_attribute_float(trv, "current_temperature", 99) >= limit:
+              all_below = False
+
+    # No force while the primary zone itself needs heat
+    if force_was_on:
+      primary_margin = force_config.get("primary", {}).get("active", {}).get("margin", 0.5)
+    else:
+      primary_margin = force_config.get("primary", {}).get("start", {}).get("margin", 0.5)
+
+    primary_must_heat = False
+    if heating_setpoint is not None:
+      primary_temperature = get_float(primary_zone["temperature"], None)
+      primary_must_heat = primary_temperature is None or primary_temperature < heating_setpoint - primary_margin
+
+    secondary_force = (room_force or all_below or is_on(force_config.get("input"))) and not primary_must_heat
+    memory["secondary_force"] = secondary_force and secondary_must
 
     zone_enable = not away and secondary_must
     set_switch(secondary_zone["enable"], zone_enable)

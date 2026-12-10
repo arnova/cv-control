@@ -69,7 +69,6 @@ entities:
   zone_secondary_enable: {<<: *c4d, topic: Ctrl4Dkn/zone_secondary_enable, command_topic: Ctrl4Dkn/zone_secondary_enable/set, ha: switch.ctrl4dkn_zone_secondary_enable}
   zone_secondary_force: {<<: *c4d, topic: Ctrl4Dkn/zone_secondary_force, command_topic: Ctrl4Dkn/zone_secondary_force/set, ha: switch.ctrl4dkn_zone_secondary_force}
   daikin_disable: {<<: *c4d, topic: Ctrl4Dkn/daikin_disable, command_topic: Ctrl4Dkn/daikin_disable/set, ha: switch.ctrl4dkn_daikin_disable}
-  daikin_secondary_enabled: {<<: *c4d, topic: Ctrl4Dkn/daikin_secondary_enabled, ha: binary_sensor.ctrl4dkn_daikin_secondary_enabled}
   room_temperature_avg: {topic: Ctrl4Dkn/temperature_room_averaged, availability_topic: Ctrl4Dkn/status,
                          ha: sensor.ctrl4dkn_temperature_room_averaged}
 
@@ -77,7 +76,6 @@ entities:
   presence: {ha: binary_sensor.presence_not_away}
   woonkamer_heating_setpoint: {ha: input_number.woonkamer_heating_setpoint}
   woonkamer_cooling_setpoint: {ha: input_number.woonkamer_cooling_setpoint}
-  slaapkamers_force: {ha: binary_sensor.slaapkamers_cv_force}
   dhw_defrost_hack_enable: {ha: binary_sensor.dhw_defrost_hack}
 
 # ---------------------------------------------------------------------------------------------
@@ -114,17 +112,27 @@ primary_zone:
 # Secondary zone: on when rooms need heat and the expected load is high enough
 secondary_zone:
   enable: zone_secondary_enable
-  enabled_state: daikin_secondary_enabled  # its last change sets the minimum on/off times
   base_load: 200
   on_load: 1600
-  on_after: 63m
   off_load: 1000
-  off_after: 31m                           # or earlier when the compressor is off
+  # Minimum times (optional, these are the defaults), measured from the last change of the zone decision.
+  # Switching the zone can briefly interrupt the compressor. on_after limits that to once per period,
+  # unless the compressor has been unchanged (long run, or long rest) for on_after as well. With the
+  # compressor off (idle, or a hybrid boiler heating) there is nothing to protect, so the zone may
+  # switch off sooner.
+  on_after: 63m                            # min. off time before switching on (or compressor unchanged this long)
+  off_after: 31m                           # min. on time before switching off ...
+  off_after_compressor_off: 10m            # ... or this long when the compressor is off
   force:
     switch: zone_secondary_force
-    margin: 0.5                            # rooms with 'force': must-heat and TRV this far below setpoint
-    input: slaapkamers_force               # extra force input
-    primary_margin: 0.5                    # never force while the primary zone is this far below setpoint
+    # Every threshold has a value to start forcing and a (looser) value to keep forcing.
+    margin: 0.5                            # rooms with 'force': must-heat and TRV this far below setpoint ...
+    release_margin: 0                      # ... and keep forcing until it reaches the setpoint
+    all_below: {rooms: [slaapkamer_lana, slaapkamer_tijn], temperature: 16.5, release: 17.0}
+    # input: some_entity                   # optional extra force input
+    primary:                               # no force while the primary zone itself needs heat:
+      start: {margin: 0.3}                 #   only start when >= heating setpoint - 0.3
+      active: {margin: 0.7}                #   stop when < heating setpoint - 0.7
 
 # Rooms. Everything for one room is grouped here. Wherever an entity is expected you can give the
 # name of an entity from 'entities', or define it inline with the same keys as under 'entities'.
@@ -149,7 +157,7 @@ rooms:
     must_heat: {ha: binary_sensor.werkkamer_arno_cv_must_enable}
     trvs:
       - {z2m: Werkkamer Arno Radiatorknop, load: 400}
-    secondary: [trv, {<<: *c4d, topic: Ctrl4Dkn/valve_room_1_open, ha: binary_sensor.ctrl4dkn_valve_room_1_open}]
+    secondary: [trv]
     force: true
     vvw:
       valves:
@@ -167,7 +175,7 @@ rooms:
     must_heat: {ha: binary_sensor.werkkamer_lianne_cv_must_enable}
     trvs:
       - {z2m: Werkkamer Lianne Radiatorknop, load: 700}
-    secondary: [trv, {<<: *c4d, topic: Ctrl4Dkn/valve_room_2_open, ha: binary_sensor.ctrl4dkn_valve_room_2_open}]
+    secondary: [trv]
     force: true
     vvw:
       valves:

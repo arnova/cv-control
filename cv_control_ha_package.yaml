@@ -34,13 +34,6 @@ template:
           {% elif t is not none and t > 16.9 %}false
           {% else %}{{ this.state | default('on') == 'on' }}{% endif %}
 
-      # Extra force input for the secondary zone: both children's rooms cold
-      - name: Slaapkamers CV Force
-        unique_id: slaapkamers_cv_force
-        state: >
-          {{ state_attr('climate.slaapkamer_lana_radiatorknop', 'current_temperature') | float(99) < 16.5
-             and state_attr('climate.slaapkamer_tijn_radiatorknop', 'current_temperature') | float(99) < 16.5 }}
-
   # When the DHW defrost hack may run (cv_control does the switching): DHW demand starts while
   # a bathroom ventilation was switched on in the last 5 minutes; ends when DHW demand has been
   # off for 5 minutes (or unavailable for 15).
