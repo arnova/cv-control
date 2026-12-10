@@ -20,8 +20,8 @@ mqtt:
 loop_seconds: 5
 
 # A TRV without any message for this long counts as unavailable (not heating, temperature unknown).
-# Battery TRVs only go offline in z2m after its passive timeout (6 h here). Choose it above the longest
-# gap between TRV reports; per TRV: stale_after. Omit to disable.
+# Battery TRVs only go offline in z2m after its passive timeout; this is a backstop for that. Choose it
+# above the longest gap between TRV reports; per TRV: stale_after. Omit to disable.
 trv_stale_after: 2h
 
 # ---------------------------------------------------------------------------------------------
