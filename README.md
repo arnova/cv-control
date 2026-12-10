@@ -108,6 +108,10 @@ Things to know:
 - Durations are seconds or strings like `'45s'`, `'30m'`, `'1h30m'`. Time windows are
   `'HH:MM-HH:MM'` and may wrap around midnight.
 - Setpoints can be a number or the name of an entity (e.g. an HA `input_number`).
+- `min_temperature: {temperature: 16.5, release: 17.0}` on a room makes it must-heat while its coldest
+  TRV is below `temperature`, until the must-heat input is off and the room is above `release`.
+- An HA entity id can only be used by one entity: define a shared input (e.g. one `input_boolean`
+  for two rooms) once under `entities` and refer to it by name.
 - At startup the config is checked for references to undefined entities or rooms.
 
 ### Home Assistant inputs

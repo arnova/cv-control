@@ -6,18 +6,6 @@
 
 template:
   - binary_sensor:
-      # Must-heat inputs for the children's rooms (were part of the combined template)
-      - name: Slaapkamer Lana CV Must Enable
-        unique_id: slaapkamer_lana_cv_must_enable
-        state: >
-          {{ is_state('input_boolean.slaapkamer_lana_en_tijn_cv_must_enable', 'on')
-             or state_attr('climate.slaapkamer_lana_radiatorknop', 'current_temperature') | float(99) < 16.5 }}
-      - name: Slaapkamer Tijn CV Must Enable
-        unique_id: slaapkamer_tijn_cv_must_enable
-        state: >
-          {{ is_state('input_boolean.slaapkamer_lana_en_tijn_cv_must_enable', 'on')
-             or state_attr('climate.slaapkamer_tijn_radiatorknop', 'current_temperature') | float(99) < 16.5 }}
-
       # Night rule for the radiator fans: off at night when warm enough, with hysteresis
       - name: Slaapkamer Lana Fans Allowed
         unique_id: slaapkamer_lana_fans_allowed

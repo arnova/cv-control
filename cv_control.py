@@ -565,6 +565,23 @@ def control():
     else:
       room_state["must_heat"] = True
 
+    # Cold room: must-heat (with hysteresis) also while the coldest TRV is below min_temperature,
+    # until the input is off and the room is above the release temperature
+    min_config = room.get("min_temperature")
+    if min_config:
+      temperatures = [get_attribute_float(trv, "current_temperature", None) for trv in trvs]
+      temperatures = [temperature for temperature in temperatures if temperature is not None]
+      coldest = None
+      if temperatures:
+        coldest = min(temperatures)
+      input_on = is_on(room.get("must_heat"))
+      room_state["must_heat"] = hysteresis(
+        room_name + "_must_heat",
+        input_on or (coldest is not None and coldest < min_config["temperature"]),
+        not input_on and coldest is not None
+        and coldest > min_config.get("release", min_config["temperature"]))
+      internal_values[room_name + "_must_heat"] = room_state["must_heat"]
+
     if room.get("vvw"):
       if trvs:
         first_trv = trvs[0]

@@ -76,6 +76,7 @@ entities:
   presence: {ha: binary_sensor.presence_not_away}
   woonkamer_heating_setpoint: {ha: input_number.woonkamer_heating_setpoint}
   woonkamer_cooling_setpoint: {ha: input_number.woonkamer_cooling_setpoint}
+  slaapkamers_must_heat: {ha: input_boolean.slaapkamer_lana_en_tijn_cv_must_enable}   # Lana and Tijn
   dhw_defrost_hack_enable: {ha: binary_sensor.dhw_defrost_hack}
 
 # ---------------------------------------------------------------------------------------------
@@ -138,6 +139,8 @@ secondary_zone:
 # name of an entity from 'entities', or define it inline with the same keys as under 'entities'.
 # All keys are optional.
 #   must_heat   entity: the room wants comfort heat (default: always)
+#   min_temperature  {temperature, release}: also must-heat while the coldest TRV is below temperature,
+#               until must_heat is off and the room is above release (unavailable TRV: keep state)
 #   trvs        list of TRVs (read only; inline ones default to type: trv, get: true). Per TRV:
 #               load: W added to the secondary zone load while that TRV is heating
 #               child_lock: true  keep the zigbee2mqtt child lock on
@@ -190,7 +193,8 @@ rooms:
       window: '07:00-22:30'
 
   - name: slaapkamer_lana
-    must_heat: {ha: binary_sensor.slaapkamer_lana_cv_must_enable}
+    must_heat: slaapkamers_must_heat
+    min_temperature: {temperature: 16.5, release: 17.0}
     trvs:
       - {z2m: Slaapkamer Lana Radiatorknop, load: 250}
     secondary: [trv]
@@ -200,7 +204,8 @@ rooms:
       enable: {ha: binary_sensor.slaapkamer_lana_fans_allowed}
 
   - name: slaapkamer_tijn
-    must_heat: {ha: binary_sensor.slaapkamer_tijn_cv_must_enable}
+    must_heat: slaapkamers_must_heat
+    min_temperature: {temperature: 16.5, release: 17.0}
     trvs:
       - {z2m: Slaapkamer Tijn Radiatorknop, load: 200}
     secondary: [trv]
