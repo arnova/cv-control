@@ -1,0 +1,3 @@
+__pycache__/
+# Home Assistant backup: contains secrets (tokens, API keys)
+ha/core.config_entries_backup.json
