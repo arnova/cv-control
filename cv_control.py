@@ -67,6 +67,7 @@ last_commands = {}          # Entity -> (payload, timestamp)
 internal_values = {}        # Internal values published to HA
 published_values = {}       # Internal value name -> last published payload
 warned_keys = set()
+stale_entities = set()      # TRVs that sent no message for stale_after
 state_lock = threading.Lock()
 mqtt_client = None
 dry_run = False
@@ -116,11 +117,32 @@ def clamp(value, min_value, max_value):
   return min(max(value, min_value), max_value)
 
 
+def is_available(entity):
+  """ Return whether entity is known and available. A TRV also counts as unavailable when it sent no
+      message for stale_after (or the global trv_stale_after) """
+  entity_state = states.get(entity)
+  if not entity_state or not entity_state["available"]:
+    return False
+
+  binding = entities.get(entity, {})
+  stale_after = parse_duration(binding.get("stale_after", config.get("trv_stale_after")))
+  if binding.get("type") != "trv" or not stale_after or "last_message" not in entity_state:
+    return True
+
+  silent = now() - entity_state["last_message"]
+  if silent > stale_after and entity not in stale_entities:
+    stale_entities.add(entity)
+    log(f"{entity} stale (no message for {silent / 60:.0f} min)")
+  elif silent <= stale_after and entity in stale_entities:
+    stale_entities.discard(entity)
+    log(f"{entity} reporting again")
+  return entity not in stale_entities
+
+
 def get_state(entity):
   """ Get entity state ("unavailable" when unknown or not available) """
-  entity_state = states.get(entity)
-  if entity_state and entity_state["available"]:
-    return entity_state["state"]
+  if is_available(entity):
+    return states[entity]["state"]
   return "unavailable"
 
 
@@ -138,8 +160,10 @@ def get_float(entity, default=0.0):
 
 
 def get_attribute(entity, name, default=None):
-  """ Get entity attribute """
-  return states.get(entity, {}).get("attributes", {}).get(name, default)
+  """ Get entity attribute (default when unknown or not available) """
+  if is_available(entity):
+    return states[entity]["attributes"].get(name, default)
+  return default
 
 
 def get_attribute_float(entity, name, default=0.0):
@@ -285,6 +309,10 @@ def handle_message(topic, payload):
       update_state(entity, **{field: value})
     return
 
+  # zigbee2mqtt sends availability as {"state": "online"}
+  if topic in availability_entities and payload.startswith("{"):
+    payload = json.loads(payload).get("state", "")
+
   for entity in availability_entities.get(topic, []):
     states.setdefault(entity, {"state": "unavailable", "attributes": {}, "last_changed": now(), "available": True})
     states[entity]["available"] = payload == entities[entity].get("payload_available", "online")
@@ -320,6 +348,10 @@ def handle_message(topic, payload):
           update_state(entity, hvac_action="heating")
         else:
           update_state(entity, hvac_action="idle")
+
+      # Time of the last message, for the stale check (see is_available)
+      update_state(entity)
+      states[entity]["last_message"] = now()
     elif binding.get("key", "state") in data:
       update_state(entity, map_value(entity, data[binding.get("key", "state")]))
 
@@ -847,6 +879,10 @@ def load_config(config_file_name):
 
     if "topic" in binding:
       topic_entities.setdefault(binding["topic"], []).append(entity)
+    # zigbee2mqtt devices: use their availability topic (no messages when availability is disabled in z2m)
+    if "z2m" in binding and "availability_topic" not in binding:
+      z2m_base = config["mqtt"].get("z2m_base", DEFAULT_Z2M_BASE)
+      binding["availability_topic"] = f"{z2m_base}/{binding['z2m']}/availability"
     if "availability_topic" in binding:
       availability_entities.setdefault(binding["availability_topic"], []).append(entity)
     if "z2m" in binding:

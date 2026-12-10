@@ -110,6 +110,11 @@ Things to know:
 - Setpoints can be a number or the name of an entity (e.g. an HA `input_number`).
 - `min_temperature: {temperature: 16.5, release: 17.0}` on a room makes it must-heat while its coldest
   TRV is below `temperature`, until the must-heat input is off and the room is above `release`.
+- zigbee2mqtt devices follow `<z2m_base>/<name>/availability` (enable availability in z2m): an offline
+  TRV no longer counts as heating (demand, load, fans) and its temperature as unknown (no force).
+- `trv_stale_after: 2h` (per TRV: `stale_after`): a TRV that sent no message for this long counts as
+  unavailable too, because z2m only marks battery devices offline after its passive timeout (hours).
+  Choose it above the longest gap between your TRV reports.
 - An HA entity id can only be used by one entity: define a shared input (e.g. one `input_boolean`
   for two rooms) once under `entities` and refer to it by name.
 - At startup the config is checked for references to undefined entities or rooms.

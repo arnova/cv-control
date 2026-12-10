@@ -19,6 +19,11 @@ mqtt:
 
 loop_seconds: 5
 
+# A TRV without any message for this long counts as unavailable (not heating, temperature unknown).
+# Battery TRVs only go offline in z2m after its passive timeout (6 h here). Choose it above the longest
+# gap between TRV reports; per TRV: stale_after. Omit to disable.
+trv_stale_after: 2h
+
 # ---------------------------------------------------------------------------------------------
 # Entities: shared inputs and outputs (room devices are defined in their room, see 'rooms').
 # An entity can have several sources; the latest message wins.
@@ -30,7 +35,8 @@ loop_seconds: 5
 #   ha: <entity_id>            HA mqtt_statestream; also a retained startup cache for devices that
 #                              only publish changes ('cv_control.py --statestream' prints the HA config)
 #   map: {payload: value}      binary entities must end up 'on'/'off', the heat pump mode 'heat'/'cool'
-#   availability_topic / payload_available (default 'online')
+#   availability_topic / payload_available (default 'online'); z2m devices use
+#                              <z2m_base>/<name>/availability automatically (z2m availability enabled)
 # Outputs (switches): z2m devices get {key: payload} on <name>/set; others use command_topic.
 #   payload_on / payload_off (default 'ON'/'OFF'), retain, resend (seconds)
 # ---------------------------------------------------------------------------------------------
