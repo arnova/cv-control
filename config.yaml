@@ -1,0 +1,241 @@
+# cv_control configuration - full example (Daikin hybrid via P1P2MQTT, Ctrl4Dkn zone controller,
+# zigbee2mqtt TRVs and fans, comfort logic in Home Assistant).
+#
+# Quote strings like 'on', 'off', 'ON', 'yes', '1' - unquoted YAML turns them into booleans/numbers.
+# Durations: seconds or '45s', '30m', '1h'. Time windows: 'HH:MM-HH:MM' (may wrap midnight).
+# Setpoints can be a number or an entity name.
+
+mqtt:
+  host: localhost
+  port: 1883
+  # username: user
+  # password: secret
+  client_id: cv_control
+  z2m_base: zigbee2mqtt          # zigbee2mqtt base topic
+  statestream_base: hass         # HA mqtt_statestream base_topic (omit without HA)
+  publish_base: cv_control       # internal values + availability, auto-discovered by HA
+  discovery_prefix: homeassistant
+  device_name: CV Control
+
+loop_seconds: 5
+
+# ---------------------------------------------------------------------------------------------
+# Entities: shared inputs and outputs (room devices are defined in their room, see 'rooms').
+# An entity can have several sources; the latest message wins.
+#   topic: <state topic>       raw payload, or json: <key> for one field of a JSON payload
+#   z2m: <friendly name>       zigbee2mqtt device, key: <property> (default 'state');
+#                              type: trv reads system_mode, setpoint, local_temperature, running_state
+#                              (names configurable: mode_key, setpoint_key, temperature_key, running_key)
+#                              get: true requests the state at startup (zigbee2mqtt doesn't retain)
+#   ha: <entity_id>            HA mqtt_statestream; also a retained startup cache for devices that
+#                              only publish changes ('cv_control.py --statestream' prints the HA config)
+#   map: {payload: value}      binary entities must end up 'on'/'off', the heat pump mode 'heat'/'cool'
+#   availability_topic / payload_available (default 'online')
+# Outputs (switches): z2m devices get {key: payload} on <name>/set; others use command_topic.
+#   payload_on / payload_off (default 'ON'/'OFF'), retain, resend (seconds)
+# ---------------------------------------------------------------------------------------------
+
+x-p1p2: &p1p2 {map: {'1': 'on', '0': 'off'}}
+x-ctrl4dkn: &c4d {map: {'1': 'on', '0': 'off'}, availability_topic: Ctrl4Dkn/status,
+                  payload_on: '1', payload_off: '0', retain: true}
+
+entities:
+  # --- heat pump (P1P2MQTT)
+  hp_mode:
+    topic: P1P2/P/P1P2MQTT/bridge0/C/9/Heating_Cooling_Auto
+    ha: select.hc_mode_heating_cooling_auto
+    map: {'0': 'heat', '1': 'cool', '2': 'auto', 'Heating': 'heat', 'Cooling': 'cool', 'Auto': 'auto'}
+  hp_heating: {<<: *p1p2, topic: P1P2/P/P1P2MQTT/bridge0/S/1/Climate_Heating, ha: binary_sensor.hc_mode_climate_heating}
+  hp_cooling: {<<: *p1p2, topic: P1P2/P/P1P2MQTT/bridge0/S/1/Climate_Cooling, ha: binary_sensor.hc_mode_climate_cooling}
+  hp_pump: {<<: *p1p2, topic: P1P2/P/P1P2MQTT/bridge0/S/1/Circulation_Pump, ha: binary_sensor.hc_mode_circulation_pump}
+  hp_compressor: {<<: *p1p2, topic: P1P2/P/P1P2MQTT/bridge0/S/1/Compressor, ha: binary_sensor.hc_mode_compressor}
+  hp_defrost: {<<: *p1p2, topic: P1P2/P/P1P2MQTT/bridge0/S/1/Defrost_Active, ha: binary_sensor.hc_mode_defrost_active}
+  hp_dhw_demand: {<<: *p1p2, topic: P1P2/P/P1P2MQTT/bridge0/S/1/DHW_Demand, ha: binary_sensor.hc_dhw_dhw_demand}
+  hp_on:
+    <<: *p1p2
+    topic: P1P2/P/P1P2MQTT/bridge0/S/0/Altherma_On
+    ha: switch.hc_mode_altherma_on
+    command_topic: P1P2/W/P1P2MQTT/bridge0
+    payload_on: 'E35002F01 35003101 35002D01'
+    payload_off: 'E35002F00 35003100 35002D00'
+    resend: 30
+  hp_power: {topic: P1P2/P/P1P2MQTT/bridge0/C/9/Production_Heatpump}
+  hp_power_boiler: {topic: P1P2/P/P1P2MQTT/bridge0/C/9/Production_Gasboiler}
+  hp_unit_control_method: {topic: P1P2/P/P1P2MQTT/bridge0/F/2/C_07_A217_Unit_Control_Method, json: val,
+                           ha: sensor.hc_fieldsettings_c_07_a217_unit_control_method}
+
+  # --- Ctrl4Dkn zone controller
+  zone_primary_enable: {<<: *c4d, topic: Ctrl4Dkn/zone_primary_enable, command_topic: Ctrl4Dkn/zone_primary_enable/set, ha: switch.ctrl4dkn_zone_primary_enable}
+  zone_secondary_enable: {<<: *c4d, topic: Ctrl4Dkn/zone_secondary_enable, command_topic: Ctrl4Dkn/zone_secondary_enable/set, ha: switch.ctrl4dkn_zone_secondary_enable}
+  zone_secondary_force: {<<: *c4d, topic: Ctrl4Dkn/zone_secondary_force, command_topic: Ctrl4Dkn/zone_secondary_force/set, ha: switch.ctrl4dkn_zone_secondary_force}
+  daikin_disable: {<<: *c4d, topic: Ctrl4Dkn/daikin_disable, command_topic: Ctrl4Dkn/daikin_disable/set, ha: switch.ctrl4dkn_daikin_disable}
+  daikin_secondary_enabled: {<<: *c4d, topic: Ctrl4Dkn/daikin_secondary_enabled, ha: binary_sensor.ctrl4dkn_daikin_secondary_enabled}
+  room_temperature_avg: {topic: Ctrl4Dkn/temperature_room_averaged, availability_topic: Ctrl4Dkn/status,
+                         ha: sensor.ctrl4dkn_temperature_room_averaged}
+
+  # --- Home Assistant (mqtt_statestream)
+  presence: {ha: binary_sensor.presence_not_away}
+  woonkamer_heating_setpoint: {ha: input_number.woonkamer_heating_setpoint}
+  woonkamer_cooling_setpoint: {ha: input_number.woonkamer_cooling_setpoint}
+  slaapkamers_force: {ha: binary_sensor.slaapkamers_cv_force}
+  dhw_defrost_hack_enable: {ha: binary_sensor.dhw_defrost_hack}
+
+# ---------------------------------------------------------------------------------------------
+# Logic
+# ---------------------------------------------------------------------------------------------
+
+presence: presence                 # on = home; away lowers the primary setpoint, secondary zone off
+
+heatpump:
+  mode: hp_mode                    # 'heat' / 'cool' / other = off
+  heating: hp_heating
+  cooling: hp_cooling
+  pump: hp_pump
+  compressor: hp_compressor
+  defrost: hp_defrost
+  dhw_demand: hp_dhw_demand
+  power_heatpump: hp_power         # W, negative when cooling
+  power_boiler: hp_power_boiler    # W (hybrid), optional
+  active_power: 100                # heating/cooling counts as 'active' above this power
+  active_delay_off: 10m
+
+# Primary zone thermostat (like HA's generic_thermostat)
+primary_zone:
+  switch: zone_primary_enable
+  temperature: room_temperature_avg
+  heating: {setpoint: woonkamer_heating_setpoint, away: 18, min: 15, max: 22,
+            cold_tolerance: 0.5, hot_tolerance: 0, min_cycle: 30m}
+  cooling: {setpoint: woonkamer_cooling_setpoint, away: 30, min: 23, max: 30,
+            cold_tolerance: 0.5, hot_tolerance: 0, min_cycle: 1h,
+            follow_secondary: true}        # also open the primary zone while the secondary zone is on
+  only_when: {entity: hp_unit_control_method, value: '1'}   # the zone enable only matters with an
+                                                           # external room thermostat (C-07 = 1)
+
+# Secondary zone: on when rooms need heat and the expected load is high enough
+secondary_zone:
+  enable: zone_secondary_enable
+  enabled_state: daikin_secondary_enabled  # its last change sets the minimum on/off times
+  base_load: 200
+  on_load: 1600
+  on_after: 63m
+  off_load: 1000
+  off_after: 31m                           # or earlier when the compressor is off
+  force:
+    switch: zone_secondary_force
+    margin: 0.5                            # rooms with 'force': must-heat and TRV this far below setpoint
+    input: slaapkamers_force               # extra force input
+    primary_margin: 0.5                    # never force while the primary zone is this far below setpoint
+
+# Rooms. Everything for one room is grouped here. Wherever an entity is expected you can give the
+# name of an entity from 'entities', or define it inline with the same keys as under 'entities'.
+# All keys are optional.
+#   must_heat   entity: the room wants comfort heat (default: always)
+#   trvs        list of TRVs (read only; inline ones default to type: trv, get: true). Per TRV:
+#               load: W added to the secondary zone load while that TRV is heating
+#               child_lock: true  keep the zigbee2mqtt child lock on
+#   secondary   the room needs the secondary zone when must-heat and one of these is true:
+#               'trv' (any TRV heating), 'vvw' (VVW thermostat on), or an entity
+#   force       true: force the secondary zone when must-heat and a TRV is below its setpoint
+#   vvw         floor heating with its own thermostat:
+#               valves: list of valve switches (per valve: load: W while open)
+#               temperature (default: first TRV), day (window; must-heat also counts as day),
+#               heat: {day, night, trv_offset}, cool: {day, night}, hysteresis,
+#               requires_heating_active, requires_presence
+#   fans        radiator fans, run while a radiator in the room heats:
+#               switches: list (per fan: child_lock: true), window, enable (entity),
+#               stop_after, stop_on_defrost
+rooms:
+  - name: werkkamer_arno
+    must_heat: {ha: binary_sensor.werkkamer_arno_cv_must_enable}
+    trvs:
+      - {z2m: Werkkamer Arno Radiatorknop, load: 400}
+    secondary: [trv, {<<: *c4d, topic: Ctrl4Dkn/valve_room_1_open, ha: binary_sensor.ctrl4dkn_valve_room_1_open}]
+    force: true
+    vvw:
+      valves:
+        - {<<: *c4d, topic: Ctrl4Dkn/room_1_enable, command_topic: Ctrl4Dkn/room_1_enable/set,
+           ha: switch.ctrl4dkn_room_1_enable, load: 900}
+      day: '04:00-17:00'
+      heat: {day: 20, night: 16, trv_offset: 1.0}
+      cool: {day: 23, night: 24}
+    fans:
+      switches:
+        - {z2m: Werkkamer Arno Radiator Fans}
+      window: '06:30-21:00'
+
+  - name: werkkamer_lianne
+    must_heat: {ha: binary_sensor.werkkamer_lianne_cv_must_enable}
+    trvs:
+      - {z2m: Werkkamer Lianne Radiatorknop, load: 700}
+    secondary: [trv, {<<: *c4d, topic: Ctrl4Dkn/valve_room_2_open, ha: binary_sensor.ctrl4dkn_valve_room_2_open}]
+    force: true
+    vvw:
+      valves:
+        - {<<: *c4d, topic: Ctrl4Dkn/room_2_enable, command_topic: Ctrl4Dkn/room_2_enable/set,
+           ha: switch.ctrl4dkn_room_2_enable, load: 500}
+      day: '04:00-21:00'
+      heat: {day: 20, night: 16, trv_offset: 0.5}
+      cool: {day: 23, night: 24}
+    fans:
+      switches:
+        - {z2m: Werkkamer Lianne Radiator Fans, child_lock: true}
+      window: '07:00-22:30'
+
+  - name: slaapkamer_lana
+    must_heat: {ha: binary_sensor.slaapkamer_lana_cv_must_enable}
+    trvs:
+      - {z2m: Slaapkamer Lana Radiatorknop, load: 250}
+    secondary: [trv]
+    fans:
+      switches:
+        - {z2m: Slaapkamer Lana Radiator Fans, child_lock: true}
+      enable: {ha: binary_sensor.slaapkamer_lana_fans_allowed}
+
+  - name: slaapkamer_tijn
+    must_heat: {ha: binary_sensor.slaapkamer_tijn_cv_must_enable}
+    trvs:
+      - {z2m: Slaapkamer Tijn Radiatorknop, load: 200}
+    secondary: [trv]
+    fans:
+      switches:
+        - {z2m: Slaapkamer Tijn Radiator Fans, child_lock: true}
+      enable: {ha: binary_sensor.slaapkamer_tijn_fans_allowed}
+
+  - name: grote_slaapkamer
+    must_heat: {ha: binary_sensor.grote_slaapkamer_cv_must_enable}
+    trvs:
+      - {z2m: Grote Slaapkamer Radiatorknop, load: 300}
+    secondary: [trv]
+    fans:
+      switches:
+        - {z2m: Grote Slaapkamer Radiator Fans}
+      window: '08:00-21:30'
+
+  - name: ensuite_badkamer
+    must_heat: {ha: binary_sensor.ensuite_badkamer_cv_must_enable}
+    secondary: [vvw]
+    vvw:
+      valves:
+        - {z2m: ' Ensuite Badkamer VVW Klep', load: 200}       # friendly name starts with a space
+      temperature: {z2m: Ensuite Badkamer Klimaat, key: temperature, ha: sensor.ensuite_badkamer_klimaat_temperature}
+      day: '04:00-21:30'
+      heat: {day: 21, night: 10}
+      requires_heating_active: true
+      requires_presence: true
+
+# Switches with simple hysteresis on a sensor (switch and sensor can be inline too)
+hysteresis_switches:
+  - switch: {<<: *c4d, topic: Ctrl4Dkn/room_3_enable, command_topic: Ctrl4Dkn/room_3_enable/set,
+             ha: switch.ctrl4dkn_room_3_enable}               # Hal
+    sensor: {ha: sensor.leaving_water_average}
+    on_below: 35
+    off_above: 37
+# Hybrid: hot water during defrost. While 'enable' is on (decided in HA: a shower started), the
+# heat pump is turned off when it defrosts during DHW demand with the boiler above
+# boiler_power_above, so the boiler alone delivers hot water. When 'enable' goes off, the heat
+# pump is turned back on (only if it was turned off here) and disable_switch is turned off.
+dhw_defrost_hack:
+  enable: dhw_defrost_hack_enable
+  switch: hp_on
+  disable_switch: daikin_disable
+  boiler_power_above: 15000

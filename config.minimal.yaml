@@ -1,0 +1,55 @@
+# Minimal cv_control example: a heat pump with one thermostat-controlled zone, and radiator
+# fans that run while the TRV of their room is heating. See config.yaml for every option.
+
+mqtt:
+  host: localhost
+  port: 1883
+  statestream_base: hass           # remove if you don't use Home Assistant
+
+entities:
+  # Heat pump: replace the topics/payloads with what your heat pump integration publishes.
+  hp_mode: {topic: heatpump/mode, map: {'heating': 'heat', 'cooling': 'cool'}}
+  hp_heating: {topic: heatpump/space_heating_active, map: {'1': 'on', '0': 'off'}}
+  hp_pump: {topic: heatpump/circulation_pump, map: {'1': 'on', '0': 'off'}}
+  hp_power: {topic: heatpump/thermal_power}          # W, used to detect 'heating active'
+
+  # Zone valve or thermostat input of the heat pump, switched by a zigbee relay
+  zone_switch: {z2m: Woonkamer Zone Relais, get: true}
+  living_temperature: {z2m: Woonkamer Temperatuur, key: temperature}
+
+  # From Home Assistant (mqtt_statestream), so they can be changed from the dashboard
+  presence: {ha: binary_sensor.someone_home}
+  living_setpoint: {ha: input_number.living_setpoint}
+
+presence: presence
+
+heatpump:
+  mode: hp_mode
+  heating: hp_heating
+  pump: hp_pump
+  power_heatpump: hp_power
+
+primary_zone:
+  switch: zone_switch
+  temperature: living_temperature
+  heating: {setpoint: living_setpoint, away: 17, min: 15, max: 22,
+            cold_tolerance: 0.5, hot_tolerance: 0, min_cycle: 20m}
+
+rooms:
+  - name: bedroom
+    trvs:
+      - {z2m: Slaapkamer Radiatorknop}
+    fans:
+      switches:
+        - {z2m: Slaapkamer Radiator Fans}
+      window: '18:00-23:00'
+
+  - name: office
+    trvs:
+      - {z2m: Kantoor Radiatorknop links}
+      - {z2m: Kantoor Radiatorknop rechts}
+    fans:
+      switches:
+        - {z2m: Kantoor Radiator Fans links}
+        - {z2m: Kantoor Radiator Fans rechts}
+      window: '07:00-19:00'

@@ -1,0 +1,170 @@
+# Home Assistant package for use with cv_control.
+# Put this in config/packages/ (with `homeassistant: packages: !include_dir_named packages`).
+#
+# The controller publishes binary_sensor.cv_control_heating_active / cv_control_cooling_active;
+# use those instead of the old binary_sensor.cv_heating_active / cv_cooling_active templates.
+
+template:
+  - binary_sensor:
+      # Must-heat inputs for the children's rooms (were part of the combined template)
+      - name: Slaapkamer Lana CV Must Enable
+        unique_id: slaapkamer_lana_cv_must_enable
+        state: >
+          {{ is_state('input_boolean.slaapkamer_lana_en_tijn_cv_must_enable', 'on')
+             or state_attr('climate.slaapkamer_lana_radiatorknop', 'current_temperature') | float(99) < 16.5 }}
+      - name: Slaapkamer Tijn CV Must Enable
+        unique_id: slaapkamer_tijn_cv_must_enable
+        state: >
+          {{ is_state('input_boolean.slaapkamer_lana_en_tijn_cv_must_enable', 'on')
+             or state_attr('climate.slaapkamer_tijn_radiatorknop', 'current_temperature') | float(99) < 16.5 }}
+
+      # Night rule for the radiator fans: off at night when warm enough, with hysteresis
+      - name: Slaapkamer Lana Fans Allowed
+        unique_id: slaapkamer_lana_fans_allowed
+        state: >
+          {% set t = state_attr('climate.slaapkamer_lana_radiatorknop', 'current_temperature') | float(none) %}
+          {% if today_at('07:00') <= now() < today_at('19:00') or (t is not none and t < 16.5) %}true
+          {% elif t is not none and t > 16.9 %}false
+          {% else %}{{ this.state | default('on') == 'on' }}{% endif %}
+      - name: Slaapkamer Tijn Fans Allowed
+        unique_id: slaapkamer_tijn_fans_allowed
+        state: >
+          {% set t = state_attr('climate.slaapkamer_tijn_radiatorknop', 'current_temperature') | float(none) %}
+          {% if today_at('07:00') <= now() < today_at('19:00') or (t is not none and t < 16.5) %}true
+          {% elif t is not none and t > 16.9 %}false
+          {% else %}{{ this.state | default('on') == 'on' }}{% endif %}
+
+      # Extra force input for the secondary zone: both children's rooms cold
+      - name: Slaapkamers CV Force
+        unique_id: slaapkamers_cv_force
+        state: >
+          {{ state_attr('climate.slaapkamer_lana_radiatorknop', 'current_temperature') | float(99) < 16.5
+             and state_attr('climate.slaapkamer_tijn_radiatorknop', 'current_temperature') | float(99) < 16.5 }}
+
+  # When the DHW defrost hack may run (cv_control does the switching): DHW demand starts while
+  # a bathroom ventilation was switched on in the last 5 minutes; ends when DHW demand has been
+  # off for 5 minutes (or unavailable for 15).
+  - triggers:
+      - trigger: state
+        entity_id: binary_sensor.hc_dhw_dhw_demand
+        from: 'off'
+        to: 'on'
+        id: start
+      - trigger: state
+        entity_id: binary_sensor.hc_dhw_dhw_demand
+        to: 'off'
+        for: {minutes: 5}
+        id: stop
+      - trigger: state
+        entity_id: binary_sensor.hc_dhw_dhw_demand
+        to: unavailable
+        for: {minutes: 15}
+        id: stop
+    binary_sensor:
+      - name: DHW Defrost Hack
+        unique_id: dhw_defrost_hack
+        state: >
+          {% set k = states.switch.kleine_badkamer_ventilatie_l2 %}
+          {% set e = states.switch.ensuite_badkamer_ventilatie_l2 %}
+          {{ trigger.id == 'start' and (this.state == 'on'
+             or (k is not none and k.state == 'on' and now() - k.last_changed < timedelta(minutes=5))
+             or (e is not none and e.state == 'on' and now() - e.last_changed < timedelta(minutes=5))) }}
+
+automation:
+  # Replaces "Warmtepomp Cooling(/Heating) Enable": the generic thermostats are gone,
+  # cv_control follows the select directly.
+  - id: cv_heating_cooling_changeover
+    alias: Warmtepomp Cooling/Heating Changeover
+    mode: single
+    triggers:
+      - trigger: time
+        at: '00:00:00'
+    actions:
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: binary_sensor.warmtepomp_cooling_enable
+                state: 'on'
+                for: {hours: 4}
+            sequence:
+              - action: select.select_option
+                target: {entity_id: select.hc_mode_heating_cooling_auto}
+                data: {option: Cooling}
+          - conditions:
+              - condition: state
+                entity_id: binary_sensor.warmtepomp_cooling_enable
+                state: 'off'
+                for: {hours: 4}
+            sequence:
+              - action: select.select_option
+                target: {entity_id: select.hc_mode_heating_cooling_auto}
+                data: {option: Heating}
+
+  # Replace the setpoint part of "CV (Primary) Heating/Cooling Logic" (Daikin room thermostat mode).
+  - id: cv_daikin_room_heating_setpoint
+    alias: CV Daikin Room Heating Setpoint
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id:
+          - input_number.woonkamer_heating_setpoint
+          - binary_sensor.presence_not_away
+          - binary_sensor.cv_control_heating_active
+          - sensor.hc_sensors_temperature_room
+      - trigger: time_pattern
+        minutes: '40'
+    conditions:
+      - condition: state
+        entity_id: select.hc_mode_heating_cooling_auto
+        state: Heating
+      - condition: state
+        entity_id: sensor.hc_fieldsettings_c_07_a217_unit_control_method
+        state: '2'
+    actions:
+      - variables:
+          sp: >
+            {{ states('input_number.woonkamer_heating_setpoint') | float(18)
+               if is_state('binary_sensor.presence_not_away', 'on') else 18 }}
+          room: "{{ states('sensor.hc_sensors_temperature_room') | float(18) }}"
+      - condition: template
+        value_template: >
+          {{ sp != states('sensor.hc_room_room_heating_setpoint') | float(18)
+             and (is_state('binary_sensor.cv_control_heating_active', 'off') or (sp - room) | abs >= 0.5) }}
+      - action: climate.set_temperature
+        target: {entity_id: climate.hc_room_room_heating}
+        data: {temperature: "{{ sp }}"}
+
+  - id: cv_daikin_room_cooling_setpoint
+    alias: CV Daikin Room Cooling Setpoint
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id:
+          - input_number.woonkamer_cooling_setpoint
+          - binary_sensor.presence_not_away
+          - binary_sensor.cv_control_cooling_active
+          - sensor.hc_sensors_temperature_room
+      - trigger: time_pattern
+        minutes: '40'
+    conditions:
+      - condition: state
+        entity_id: select.hc_mode_heating_cooling_auto
+        state: Cooling
+      - condition: state
+        entity_id: sensor.hc_fieldsettings_c_07_a217_unit_control_method
+        state: '2'
+    actions:
+      - variables:
+          sp: >
+            {{ states('input_number.woonkamer_cooling_setpoint') | float(30)
+               if is_state('binary_sensor.presence_not_away', 'on') else 30 }}
+          room: "{{ states('sensor.hc_sensors_temperature_room') | float(30) }}"
+      - condition: template
+        value_template: >
+          {{ sp != states('sensor.hc_room_room_cooling_setpoint') | float(35)
+             and (is_state('binary_sensor.cv_control_cooling_active', 'off') or (sp - room) | abs >= 0.5) }}
+      - action: climate.set_temperature
+        target: {entity_id: climate.hc_room_room_cooling}
+        data: {temperature: "{{ sp }}"}
+
+# mqtt_statestream: generate the include list with `cv_control.py config.yaml --statestream`

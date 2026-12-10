@@ -1,0 +1,16 @@
+[Unit]
+Description=cv_control heating/cooling controller
+Wants=network-online.target
+After=network-online.target mosquitto.service
+
+[Service]
+Type=simple
+User=cv_control
+WorkingDirectory=/opt/cv_control
+ExecStart=/opt/cv_control/venv/bin/python /opt/cv_control/cv_control.py /etc/cv_control/config.yaml
+# Environment=DRY_RUN=1
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
